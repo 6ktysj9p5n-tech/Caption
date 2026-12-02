@@ -1,0 +1,417 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live Caption</title>
+<style>
+  :root {
+    --font: Arial, sans-serif;
+    --size: 56px;
+    --weight: 700;
+    --color: #ffffff;
+    --stroke-color: #000000;
+    --stroke-width: 4px;
+    --box-bg: rgba(0,0,0,0);
+    --align: center;
+    --lines: 2;
+    --line-height: 1.25;
+    --interim-opacity: .7;
+    --shadow: 0 2px 6px rgba(0,0,0,.8);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+
+  /* Pratinjau kotak-kotak hanya saat panel terbuka dan latar transparan */
+  body.panel-open.bg-transparent {
+    background-color: #2b2b2b;
+    background-image:
+      linear-gradient(45deg, #3a3a3a 25%, transparent 25%, transparent 75%, #3a3a3a 75%),
+      linear-gradient(45deg, #3a3a3a 25%, transparent 25%, transparent 75%, #3a3a3a 75%);
+    background-size: 24px 24px;
+    background-position: 0 0, 12px 12px;
+  }
+
+  #stage {
+    position: fixed; left: 0; right: 0; bottom: 0;
+    padding: 0 4vw 5vh;
+    display: flex; justify-content: center;
+    pointer-events: none;
+  }
+  #caption {
+    width: 100%; max-width: 100%;
+    height: calc(var(--size) * var(--line-height) * var(--lines));
+    position: relative; overflow: hidden;
+    border-radius: 12px;
+    background: var(--box-bg);
+    transition: opacity .25s ease;
+  }
+  #caption.empty { opacity: 0; }
+  #text {
+    position: absolute; left: 0; right: 0; bottom: 0;
+    padding: 0 .4em;
+    font-family: var(--font);
+    font-size: var(--size);
+    font-weight: var(--weight);
+    line-height: var(--line-height);
+    color: var(--color);
+    text-align: var(--align);
+    text-shadow: var(--shadow);
+    -webkit-text-stroke: var(--stroke-width) var(--stroke-color);
+    paint-order: stroke fill;
+    word-wrap: break-word; overflow-wrap: anywhere;
+  }
+  #text.upper { text-transform: uppercase; }
+  #interim { opacity: var(--interim-opacity); }
+
+  /* Panel kontrol */
+  #panel {
+    position: fixed; top: 12px; left: 12px; z-index: 10;
+    width: 330px; max-width: calc(100vw - 24px);
+    max-height: calc(100vh - 24px); overflow-y: auto;
+    background: rgba(24,24,28,.94); color: #eee;
+    border: 1px solid #444; border-radius: 12px;
+    padding: 14px; font-size: 13px;
+    box-shadow: 0 8px 30px rgba(0,0,0,.5);
+  }
+  body:not(.panel-open) #panel { display: none; }
+  #panel h1 { font-size: 15px; margin: 0 0 10px; display: flex; justify-content: space-between; align-items: center; }
+  #panel fieldset { border: 1px solid #3a3a42; border-radius: 8px; margin: 10px 0 0; padding: 8px 10px 10px; }
+  #panel legend { color: #9aa; padding: 0 6px; font-size: 12px; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+  .row label { flex: 0 0 38%; color: #ccd; }
+  .row .ctl { flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .row input[type=range] { width: 100%; }
+  .row select, .row input[type=text] {
+    width: 100%; background: #2a2a31; color: #eee; border: 1px solid #4a4a55;
+    border-radius: 6px; padding: 5px 6px; font-size: 13px;
+  }
+  .row input[type=color] { width: 38px; height: 28px; padding: 0; border: 1px solid #4a4a55; background: none; border-radius: 6px; }
+  .val { min-width: 36px; text-align: right; color: #9aa; font-variant-numeric: tabular-nums; }
+  button {
+    font: inherit; cursor: pointer; border: 1px solid #555; background: #34343c; color: #eee;
+    border-radius: 8px; padding: 7px 10px;
+  }
+  button:hover { background: #40404a; }
+  button.primary { background: #c0392b; border-color: #c0392b; font-weight: 600; }
+  button.primary.on { background: #2e9e5b; border-color: #2e9e5b; }
+  .btns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+  .btns button { flex: 1; }
+  #status { margin-top: 10px; padding: 7px 9px; border-radius: 8px; background: #2a2a31; color: #bcd; font-size: 12px; min-height: 30px; }
+  #status.err { background: #4a2222; color: #ffb3b3; }
+  .hint { color: #889; font-size: 11.5px; margin-top: 8px; line-height: 1.4; }
+
+  #reveal {
+    position: fixed; top: 8px; left: 8px; z-index: 11;
+    opacity: 0; transition: opacity .2s; font-size: 12px; padding: 5px 9px;
+  }
+  #reveal:hover { opacity: 1; }
+  body.panel-open #reveal { display: none; }
+</style>
+</head>
+<body class="panel-open bg-transparent">
+
+<div id="stage">
+  <div id="caption" class="empty"><div id="text"><span id="final"></span><span id="interim"></span></div></div>
+</div>
+
+<button id="reveal" title="Tampilkan panel (H)">⚙ Panel</button>
+
+<div id="panel">
+  <h1>🎙 Live Caption <button id="hidePanel" title="Sembunyikan panel (H)">Sembunyikan</button></h1>
+
+  <div class="btns">
+    <button id="toggle" class="primary">▶ Mulai</button>
+    <button id="demo">Tes teks</button>
+    <button id="clear">Bersihkan</button>
+  </div>
+  <div id="status">Siap. Klik “Mulai” lalu izinkan akses mikrofon.</div>
+
+  <fieldset>
+    <legend>Suara</legend>
+    <div class="row"><label>Bahasa</label>
+      <div class="ctl"><select data-key="lang">
+        <option value="id-ID">Indonesia</option>
+        <option value="en-US">English (US)</option>
+        <option value="jv-ID">Jawa</option>
+        <option value="su-ID">Sunda</option>
+        <option value="ms-MY">Melayu</option>
+      </select></div></div>
+    <div class="row"><label>Hapus otomatis</label>
+      <div class="ctl"><input type="range" data-key="clearAfter" min="0" max="20" step="1"><span class="val" data-val="clearAfter"></span></div></div>
+    <div class="row"><label>Tampil sementara</label>
+      <div class="ctl"><input type="checkbox" data-key="showInterim"> <span style="color:#9aa">teks belum final</span></div></div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Huruf</legend>
+    <div class="row"><label>Font</label>
+      <div class="ctl"><select data-key="font">
+        <option value="Arial">Arial</option>
+        <option value="Verdana">Verdana</option>
+        <option value="Tahoma">Tahoma</option>
+        <option value="'Trebuchet MS'">Trebuchet MS</option>
+        <option value="Georgia">Georgia</option>
+        <option value="'Times New Roman'">Times New Roman</option>
+        <option value="'Courier New'">Courier New</option>
+        <option value="Impact">Impact</option>
+        <option value="'Segoe UI'">Segoe UI</option>
+        <option value="system-ui">Bawaan sistem</option>
+        <option value="__custom">Kustom (Google Fonts)…</option>
+      </select></div></div>
+    <div class="row" id="customFontRow" style="display:none"><label>Nama font</label>
+      <div class="ctl"><input type="text" data-key="fontCustom" placeholder="mis. Poppins, Bebas Neue"></div></div>
+    <div class="row"><label>Ukuran</label>
+      <div class="ctl"><input type="range" data-key="size" min="16" max="160" step="2"><span class="val" data-val="size"></span></div></div>
+    <div class="row"><label>Ketebalan</label>
+      <div class="ctl"><select data-key="weight">
+        <option value="400">Normal</option><option value="500">Sedang</option>
+        <option value="700">Tebal</option><option value="900">Sangat tebal</option>
+      </select></div></div>
+    <div class="row"><label>Warna teks</label>
+      <div class="ctl"><input type="color" data-key="color"></div></div>
+    <div class="row"><label>Rata teks</label>
+      <div class="ctl"><select data-key="align">
+        <option value="left">Kiri</option><option value="center">Tengah</option><option value="right">Kanan</option>
+      </select></div></div>
+    <div class="row"><label>Huruf kapital</label>
+      <div class="ctl"><input type="checkbox" data-key="upper"></div></div>
+    <div class="row"><label>Jumlah baris</label>
+      <div class="ctl"><input type="range" data-key="lines" min="1" max="6" step="1"><span class="val" data-val="lines"></span></div></div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Garis tepi &amp; bayangan</legend>
+    <div class="row"><label>Warna garis</label>
+      <div class="ctl"><input type="color" data-key="strokeColor"></div></div>
+    <div class="row"><label>Tebal garis</label>
+      <div class="ctl"><input type="range" data-key="strokeWidth" min="0" max="16" step="1"><span class="val" data-val="strokeWidth"></span></div></div>
+    <div class="row"><label>Bayangan</label>
+      <div class="ctl"><input type="checkbox" data-key="shadow"></div></div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Kotak di belakang teks</legend>
+    <div class="row"><label>Warna kotak</label>
+      <div class="ctl"><input type="color" data-key="boxColor"></div></div>
+    <div class="row"><label>Transparansi</label>
+      <div class="ctl"><input type="range" data-key="boxOpacity" min="0" max="100" step="5"><span class="val" data-val="boxOpacity"></span></div></div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Latar halaman</legend>
+    <div class="row"><label>Mode latar</label>
+      <div class="ctl"><select data-key="bg">
+        <option value="transparent">Transparan</option>
+        <option value="#00ff00">Hijau (chroma key)</option>
+        <option value="#0000ff">Biru (chroma key)</option>
+        <option value="#000000">Hitam</option>
+        <option value="__custom">Warna kustom</option>
+      </select></div></div>
+    <div class="row" id="bgCustomRow" style="display:none"><label>Warna latar</label>
+      <div class="ctl"><input type="color" data-key="bgCustom"></div></div>
+    <div class="hint">Latar transparan benar-benar transparan hanya jika panel disembunyikan dan halaman dimuat di tempat yang mendukung transparansi (mis. OBS Browser Source). Lihat catatan di bawah.</div>
+  </fieldset>
+
+  <div class="btns">
+    <button id="reset">Reset pengaturan</button>
+  </div>
+  <div class="hint">
+    <b>Pintasan:</b> tekan <b>H</b> untuk sembunyikan/tampilkan panel, <b>Spasi</b> untuk mulai/berhenti.<br>
+    <b>Tips OBS:</b> pengenalan suara tidak jalan di OBS Browser Source. Buka file ini di Chrome, sembunyikan panel, lalu tangkap jendelanya dengan <i>Window Capture</i> dan filter <i>Chroma Key</i> (pilih latar hijau).
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+  const DEFAULTS = {
+    lang: 'id-ID', clearAfter: 6, showInterim: true,
+    font: 'Arial', fontCustom: '', size: 56, weight: '700',
+    color: '#ffffff', align: 'center', upper: false, lines: 2,
+    strokeColor: '#000000', strokeWidth: 4, shadow: true,
+    boxColor: '#000000', boxOpacity: 0,
+    bg: 'transparent', bgCustom: '#00ff00'
+  };
+  const KEY = 'liveCaptionSettings.v1';
+  let S = Object.assign({}, DEFAULTS);
+  try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
+
+  const $ = s => document.querySelector(s);
+  const root = document.documentElement;
+  const caption = $('#caption'), textEl = $('#text'), finalEl = $('#final'), interimEl = $('#interim');
+  const statusEl = $('#status'), toggleBtn = $('#toggle');
+
+  /* ---------- Pengaturan ---------- */
+  function hexToRgba(hex, a) {
+    const n = parseInt(hex.slice(1), 16);
+    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+  }
+  let loadedFont = '';
+  function loadGoogleFont(name) {
+    if (!name || name === loadedFont) return;
+    loadedFont = name;
+    const l = document.createElement('link');
+    l.rel = 'stylesheet';
+    l.href = 'https://fonts.googleapis.com/css2?family=' +
+      encodeURIComponent(name.trim()).replace(/%20/g, '+') + ':wght@400;500;700;900&display=swap';
+    document.head.appendChild(l);
+  }
+  function apply() {
+    let fam = S.font;
+    if (S.font === '__custom' && S.fontCustom.trim()) {
+      loadGoogleFont(S.fontCustom);
+      fam = `'${S.fontCustom.trim().replace(/'/g, '')}', Arial, sans-serif`;
+    } else if (S.font === '__custom') fam = 'Arial';
+    root.style.setProperty('--font', fam + ', sans-serif');
+    root.style.setProperty('--size', S.size + 'px');
+    root.style.setProperty('--weight', S.weight);
+    root.style.setProperty('--color', S.color);
+    root.style.setProperty('--align', S.align);
+    root.style.setProperty('--lines', S.lines);
+    root.style.setProperty('--stroke-color', S.strokeColor);
+    root.style.setProperty('--stroke-width', S.strokeWidth + 'px');
+    root.style.setProperty('--shadow', S.shadow ? '0 2px 6px rgba(0,0,0,.8)' : 'none');
+    root.style.setProperty('--box-bg', hexToRgba(S.boxColor, S.boxOpacity / 100));
+    textEl.classList.toggle('upper', !!S.upper);
+
+    const bgColor = S.bg === '__custom' ? S.bgCustom : S.bg;
+    const transparent = bgColor === 'transparent';
+    document.body.classList.toggle('bg-transparent', transparent);
+    document.body.style.backgroundColor = transparent ? '' : bgColor;
+    if (!transparent) document.body.style.backgroundImage = 'none'; else document.body.style.backgroundImage = '';
+
+    $('#customFontRow').style.display = S.font === '__custom' ? 'flex' : 'none';
+    $('#bgCustomRow').style.display = S.bg === '__custom' ? 'flex' : 'none';
+    document.querySelectorAll('[data-val]').forEach(el => {
+      const k = el.dataset.val;
+      el.textContent = k === 'clearAfter' ? (S[k] == 0 ? 'Mati' : S[k] + ' dtk')
+        : k === 'boxOpacity' ? S[k] + '%'
+        : k === 'size' || k === 'strokeWidth' ? S[k] + 'px' : S[k];
+    });
+    interimEl.style.display = S.showInterim ? '' : 'none';
+    try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
+  }
+  function syncInputs() {
+    document.querySelectorAll('[data-key]').forEach(el => {
+      const v = S[el.dataset.key];
+      if (el.type === 'checkbox') el.checked = !!v; else el.value = v;
+    });
+  }
+  document.querySelectorAll('[data-key]').forEach(el => {
+    const handler = () => {
+      const k = el.dataset.key;
+      if (el.type === 'checkbox') S[k] = el.checked;
+      else if (el.type === 'range') S[k] = Number(el.value);
+      else S[k] = el.value;
+      apply();
+      if (k === 'lang' && running) restart();
+    };
+    el.addEventListener('input', handler);
+    el.addEventListener('change', handler);
+  });
+  $('#reset').onclick = () => { S = Object.assign({}, DEFAULTS); syncInputs(); apply(); };
+
+  /* ---------- Tampilan teks ---------- */
+  let finalText = '', interimText = '', clearTimer = null;
+  function render() {
+    finalEl.textContent = finalText;
+    interimEl.textContent = interimText;
+    caption.classList.toggle('empty', !(finalText.trim() || interimText.trim()));
+  }
+  function armClearTimer() {
+    clearTimeout(clearTimer);
+    if (S.clearAfter > 0) clearTimer = setTimeout(() => { finalText = ''; interimText = ''; render(); }, S.clearAfter * 1000);
+  }
+  $('#clear').onclick = () => { finalText = ''; interimText = ''; render(); };
+  $('#demo').onclick = () => {
+    finalText = 'Halo semuanya, selamat datang di siaran langsung hari ini. ';
+    interimText = 'Teks ini hanya contoh untuk mengatur tampilan…';
+    render(); armClearTimer();
+  };
+
+  /* ---------- Pengenalan suara ---------- */
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let rec = null, running = false;
+  function setStatus(msg, err) { statusEl.textContent = msg; statusEl.classList.toggle('err', !!err); }
+
+  if (!SR) {
+    setStatus('Browser ini tidak mendukung pengenalan suara. Gunakan Google Chrome atau Microsoft Edge.', true);
+    toggleBtn.disabled = true;
+  }
+
+  function createRec() {
+    const r = new SR();
+    r.lang = S.lang;
+    r.continuous = true;
+    r.interimResults = true;
+    r.maxAlternatives = 1;
+    r.onstart = () => setStatus('🎙 Mendengarkan… (' + S.lang + ')');
+    r.onresult = e => {
+      let interim = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const res = e.results[i];
+        if (res.isFinal) finalText += res[0].transcript.trim() + ' ';
+        else interim += res[0].transcript;
+      }
+      if (finalText.length > 700) finalText = finalText.slice(-700);
+      interimText = interim;
+      render(); armClearTimer();
+    };
+    r.onerror = e => {
+      if (e.error === 'no-speech' || e.error === 'aborted') return;
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+        running = false; updateBtn();
+        setStatus('Akses mikrofon ditolak. Izinkan mikrofon di pengaturan situs browser, lalu coba lagi.', true);
+      } else if (e.error === 'network') {
+        setStatus('Gagal terhubung ke layanan suara. Periksa koneksi internet.', true);
+      } else if (e.error === 'audio-capture') {
+        running = false; updateBtn();
+        setStatus('Mikrofon tidak ditemukan.', true);
+      } else setStatus('Kesalahan: ' + e.error, true);
+    };
+    r.onend = () => {
+      if (!running) return;
+      // Chrome menghentikan sesi secara berkala; mulai lagi otomatis
+      setTimeout(() => { if (running) { try { r.start(); } catch (e) {} } }, 250);
+    };
+    return r;
+  }
+  function updateBtn() {
+    toggleBtn.textContent = running ? '■ Berhenti' : '▶ Mulai';
+    toggleBtn.classList.toggle('on', running);
+  }
+  function start() {
+    if (!SR || running) return;
+    rec = createRec(); running = true; updateBtn();
+    try { rec.start(); } catch (e) { setStatus('Gagal memulai: ' + e.message, true); }
+  }
+  function stop() {
+    running = false; updateBtn();
+    if (rec) { try { rec.stop(); } catch (e) {} }
+    setStatus('Berhenti.');
+    interimText = ''; render();
+  }
+  function restart() {
+    if (rec) { rec.onend = null; try { rec.abort(); } catch (e) {} }
+    rec = createRec();
+    try { rec.start(); } catch (e) {}
+  }
+  toggleBtn.onclick = () => running ? stop() : start();
+
+  /* ---------- Panel ---------- */
+  function setPanel(open) { document.body.classList.toggle('panel-open', open); apply(); }
+  $('#hidePanel').onclick = () => setPanel(false);
+  $('#reveal').onclick = () => setPanel(true);
+  window.addEventListener('keydown', e => {
+    if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) && e.target.type !== 'range' && e.target.type !== 'checkbox') return;
+    if (e.key === 'h' || e.key === 'H') setPanel(!document.body.classList.contains('panel-open'));
+    else if (e.code === 'Space') { e.preventDefault(); running ? stop() : start(); }
+  });
+
+  syncInputs(); apply(); render();
+})();
+</script>
+</body>
+</html>
