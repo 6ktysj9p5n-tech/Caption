@@ -37,7 +37,7 @@
     position: fixed; left: 0; right: 0; bottom: 0;
     padding: 0 4vw 5vh;
     display: flex; justify-content: center;
-    pointer-events: none;
+    pointer-events: none; z-index: 20;
   }
   #caption {
     width: 100%; max-width: 100%;
@@ -107,6 +107,10 @@
   .preset small { display: block; font: 11px system-ui, sans-serif; color: #9aa; margin-top: 3px; text-shadow: none; }
   .preset.active { outline: 2px solid #fff; }
 
+  @media (max-width: 600px) {
+    #panel { max-height: 46vh; }
+  }
+
   #reveal {
     position: fixed; top: 8px; left: 8px; z-index: 11;
     opacity: 0; transition: opacity .2s; font-size: 12px; padding: 5px 9px;
@@ -137,6 +141,18 @@
     <legend>Tema seru</legend>
     <div id="presets" class="presets"></div>
     <div class="hint">Ketuk tema untuk mengganti font dan warna sekaligus. Setelah itu tiap pengaturan di bawah masih bisa diubah. Font tema dimuat dari internet.</div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Campur gaya</legend>
+    <div class="row"><label>Mode</label>
+      <div class="ctl"><select data-key="mix">
+        <option value="off">Mati (satu gaya)</option>
+        <option value="warna">Warna beda tiap kata</option>
+        <option value="kata">Gaya beda tiap kata</option>
+        <option value="kalimat">Gaya beda tiap kalimat</option>
+      </select></div></div>
+    <div class="hint">“Gaya” berarti font dan warna berganti mengikuti 10 tema di atas. “Warna” hanya mengganti warna dan memakai font pilihanmu.</div>
   </fieldset>
 
   <fieldset>
@@ -243,7 +259,7 @@
     color: '#ffffff', align: 'center', upper: false, lines: 2,
     strokeColor: '#000000', strokeWidth: 4, shadow: true,
     boxColor: '#000000', boxOpacity: 0,
-    bg: 'transparent', bgCustom: '#00ff00'
+    bg: 'transparent', bgCustom: '#00ff00', mix: 'off'
   };
   const KEY = 'liveCaptionSettings.v1';
   let S = Object.assign({}, DEFAULTS);
@@ -319,7 +335,7 @@
         });
         box.querySelectorAll('.preset').forEach(x => x.classList.toggle('active', x === b));
         syncInputs(); apply();
-        if (!finalText && !interimText) $('#demo').click();
+        if (!finalSegs.length && !interimText) $('#demo').click();
       };
       box.appendChild(b);
     });
@@ -372,6 +388,7 @@
       else if (el.type === 'range') S[k] = Number(el.value);
       else S[k] = el.value;
       apply();
+      if (k === 'mix') render();
       if (k === 'lang' && running) restart();
     };
     el.addEventListener('input', handler);
@@ -380,19 +397,72 @@
   $('#reset').onclick = () => { S = Object.assign({}, DEFAULTS); syncInputs(); apply(); };
 
   /* ---------- Tampilan teks ---------- */
-  let finalText = '', interimText = '', clearTimer = null;
-  function render() {
-    finalEl.textContent = finalText;
-    interimEl.textContent = interimText;
-    caption.classList.toggle('empty', !(finalText.trim() || interimText.trim()));
+  let finalSegs = [], interimText = '', clearTimer = null;
+  let segBase = 0, wordBase = 0; // jumlah kalimat/kata yang sudah terbuang, agar gaya tidak melompat
+  const MIX_COLORS = ['#ffffff', '#ffd23f', '#ff6bd6', '#00f5d4', '#8dff7a', '#ff8a5c'];
+  const mixMemo = [];
+  function mixIndex(i, n) { // urutan acak yang tetap, tanpa dua gaya sama berurutan
+    while (mixMemo.length <= i) {
+      const k = mixMemo.length;
+      let v = Math.floor(((k + 1) * 2654435761 % 4294967296) / 4294967296 * n);
+      if (k > 0 && v === mixMemo[k - 1]) v = (v + 1) % n;
+      mixMemo.push(v);
+    }
+    return mixMemo[i];
   }
+  function styleSpan(el, i, colorOnly) {
+    if (colorOnly) {
+      el.style.color = MIX_COLORS[mixIndex(i, MIX_COLORS.length)];
+      return;
+    }
+    const p = PRESETS[mixIndex(i, PRESETS.length)];
+    el.style.fontFamily = (p.font ? "'" + p.font + "', " : '') + 'Arial, sans-serif';
+    el.style.fontWeight = p.weight;
+    el.style.color = p.color;
+    el.style.fontSize = Math.max(0.6, p.size / 56) + 'em';
+    el.style.webkitTextStroke = p.sw + 'px ' + p.stroke;
+  }
+  function addSpan(parent, text, i, colorOnly) {
+    const sp = document.createElement('span');
+    sp.textContent = text;
+    styleSpan(sp, i, colorOnly);
+    parent.appendChild(sp);
+  }
+  function plainFinal() { return finalSegs.length ? finalSegs.join(' ') + ' ' : ''; }
+  function render() {
+    finalEl.textContent = '';
+    interimEl.textContent = '';
+    const mode = S.mix;
+    if (mode === 'off') {
+      finalEl.textContent = plainFinal();
+      interimEl.textContent = interimText;
+    } else if (mode === 'kalimat') {
+      finalSegs.forEach((t, i) => addSpan(finalEl, t + ' ', segBase + i, false));
+      if (interimText.trim()) addSpan(interimEl, interimText, segBase + finalSegs.length, false);
+    } else {
+      const colorOnly = mode === 'warna';
+      let w = wordBase;
+      finalSegs.forEach(t => t.split(/\s+/).filter(Boolean).forEach(word => addSpan(finalEl, word + ' ', w++, colorOnly)));
+      interimText.split(/\s+/).filter(Boolean).forEach(word => addSpan(interimEl, word + ' ', w++, colorOnly));
+    }
+    caption.classList.toggle('empty', !(finalSegs.length || interimText.trim()));
+  }
+  function resetText() { finalSegs = []; interimText = ''; segBase = 0; wordBase = 0; render(); }
   function armClearTimer() {
     clearTimeout(clearTimer);
-    if (S.clearAfter > 0) clearTimer = setTimeout(() => { finalText = ''; interimText = ''; render(); }, S.clearAfter * 1000);
+    if (S.clearAfter > 0) clearTimer = setTimeout(resetText, S.clearAfter * 1000);
   }
-  $('#clear').onclick = () => { finalText = ''; interimText = ''; render(); };
+  function pushFinal(text) {
+    if (!text) return;
+    finalSegs.push(text);
+    while (finalSegs.join(' ').length > 700 && finalSegs.length > 1) {
+      const gone = finalSegs.shift();
+      segBase++; wordBase += gone.split(/\s+/).filter(Boolean).length;
+    }
+  }
+  $('#clear').onclick = resetText;
   $('#demo').onclick = () => {
-    finalText = 'Halo semuanya, selamat datang di siaran langsung hari ini. ';
+    finalSegs = ['Halo semuanya, selamat datang di siaran langsung hari ini.']; segBase = 0; wordBase = 0;
     interimText = 'Teks ini hanya contoh untuk mengatur tampilan…';
     render(); armClearTimer();
   };
@@ -413,16 +483,19 @@
     r.continuous = true;
     r.interimResults = true;
     r.maxAlternatives = 1;
-    r.onstart = () => setStatus('🎙 Mendengarkan… (' + S.lang + ')');
+    r.onstart = () => setStatus('🎙 Memulai… (' + S.lang + ')');
+    r.onaudiostart = () => setStatus('🎙 Mikrofon aktif. Silakan bicara.');
+    r.onspeechstart = () => setStatus('🎙 Suara terdeteksi, menunggu teks…');
+    r.onnomatch = () => setStatus('Suara terdengar tapi tidak dikenali. Coba bicara lebih jelas.', true);
     r.onresult = e => {
       let interim = '';
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const res = e.results[i];
-        if (res.isFinal) finalText += res[0].transcript.trim() + ' ';
+        if (res.isFinal) pushFinal(res[0].transcript.trim());
         else interim += res[0].transcript;
       }
-      if (finalText.length > 700) finalText = finalText.slice(-700);
       interimText = interim;
+      setStatus('✓ Teks diterima dari pengenalan suara.');
       render(); armClearTimer();
     };
     r.onerror = e => {
