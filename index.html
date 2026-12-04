@@ -102,6 +102,11 @@
   #status.err { background: #4a2222; color: #ffb3b3; }
   .hint { color: #889; font-size: 11.5px; margin-top: 8px; line-height: 1.4; }
 
+  .presets { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+  .preset { padding: 9px 6px 6px; font-size: 19px; line-height: 1.15; background: #1a1a20; border: 1px solid #4a4a55; border-radius: 8px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .preset small { display: block; font: 11px system-ui, sans-serif; color: #9aa; margin-top: 3px; text-shadow: none; }
+  .preset.active { outline: 2px solid #fff; }
+
   #reveal {
     position: fixed; top: 8px; left: 8px; z-index: 11;
     opacity: 0; transition: opacity .2s; font-size: 12px; padding: 5px 9px;
@@ -127,6 +132,12 @@
     <button id="clear">Bersihkan</button>
   </div>
   <div id="status">Siap. Klik “Mulai” lalu izinkan akses mikrofon.</div>
+
+  <fieldset>
+    <legend>Tema seru</legend>
+    <div id="presets" class="presets"></div>
+    <div class="hint">Ketuk tema untuk mengganti font dan warna sekaligus. Setelah itu tiap pengaturan di bawah masih bisa diubah. Font tema dimuat dari internet.</div>
+  </fieldset>
 
   <fieldset>
     <legend>Suara</legend>
@@ -248,20 +259,75 @@
     const n = parseInt(hex.slice(1), 16);
     return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
   }
-  let loadedFont = '';
+  const GF = 'https://fonts.googleapis.com/css2?family=';
+  let loadedFont = '', fontTimer = null;
   function loadGoogleFont(name) {
     if (!name || name === loadedFont) return;
     loadedFont = name;
+    const fam = encodeURIComponent(name.trim()).replace(/%20/g, '+');
     const l = document.createElement('link');
     l.rel = 'stylesheet';
-    l.href = 'https://fonts.googleapis.com/css2?family=' +
-      encodeURIComponent(name.trim()).replace(/%20/g, '+') + ':wght@400;500;700;900&display=swap';
+    l.href = GF + fam + ':wght@400;700&display=swap';
+    // Font satu ketebalan (mis. Bebas Neue) menolak permintaan bobot: ulangi tanpa bobot
+    l.onerror = () => {
+      const p = document.createElement('link');
+      p.rel = 'stylesheet';
+      p.href = GF + fam + '&display=swap';
+      document.head.appendChild(p);
+    };
     document.head.appendChild(l);
+  }
+
+  /* ---------- Tema ---------- */
+  const BASE = { size: 56, weight: '700', upper: false, shadow: true, box: '#000000', bo: 0 };
+  const PRESETS = [
+    { n: 'Klasik', font: '', color: '#ffffff', stroke: '#000000', sw: 4 },
+    { n: 'Komik', font: 'Bangers', q: 'Bangers', size: 66, weight: '400', color: '#fff200', stroke: '#1b1b1b', sw: 7 },
+    { n: 'Permen', font: 'Chewy', q: 'Chewy', size: 60, weight: '400', color: '#ffffff', stroke: '#ff4f9a', sw: 9 },
+    { n: 'Kartun', font: 'Luckiest Guy', q: 'Luckiest+Guy', size: 56, weight: '400', color: '#ffd23f', stroke: '#3a1c71', sw: 8 },
+    { n: 'Arcade', font: 'Press Start 2P', q: 'Press+Start+2P', size: 30, weight: '400', color: '#00f5d4', stroke: '#2d0a5e', sw: 5 },
+    { n: 'Neon', font: 'Bungee', q: 'Bungee', size: 48, weight: '400', color: '#ff6bd6', stroke: '#2a0845', sw: 6 },
+    { n: 'Spidol', font: 'Permanent Marker', q: 'Permanent+Marker', size: 54, weight: '400', color: '#ffffff', stroke: '#000000', sw: 0, box: '#1d4ed8', bo: 80 },
+    { n: 'Santai', font: 'Fredoka', q: 'Fredoka:wght@500;600', size: 58, weight: '600', color: '#fff7d6', stroke: '#ff7a00', sw: 7 },
+    { n: 'Manis', font: 'Pacifico', q: 'Pacifico', size: 54, weight: '400', color: '#ffe3f1', stroke: '#c2185b', sw: 6 },
+    { n: 'Bersih', font: 'Poppins', q: 'Poppins:wght@600', size: 50, weight: '600', color: '#ffffff', stroke: '#000000', sw: 0, box: '#111111', bo: 75 }
+  ].map(p => Object.assign({}, BASE, p));
+  const PRESET_FONTS = new Set(PRESETS.map(p => p.font).filter(Boolean));
+  (function preloadPresetFonts() {
+    const qs = PRESETS.filter(p => p.q).map(p => 'family=' + p.q).join('&');
+    const l = document.createElement('link');
+    l.rel = 'stylesheet';
+    l.href = 'https://fonts.googleapis.com/css2?' + qs + '&display=swap';
+    document.head.appendChild(l);
+  })();
+  function buildPresets() {
+    const box = $('#presets');
+    PRESETS.forEach(p => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'preset';
+      b.style.fontFamily = (p.font ? "'" + p.font + "', " : '') + 'Arial, sans-serif';
+      b.style.fontWeight = p.weight;
+      b.style.color = p.color;
+      b.style.textShadow = '1px 1px 0 ' + p.stroke + ', -1px -1px 0 ' + p.stroke + ', 1px -1px 0 ' + p.stroke + ', -1px 1px 0 ' + p.stroke;
+      b.textContent = p.n;
+      b.onclick = () => {
+        Object.assign(S, {
+          font: p.font ? '__custom' : 'Arial', fontCustom: p.font, size: p.size, weight: p.weight,
+          color: p.color, upper: p.upper, strokeColor: p.stroke, strokeWidth: p.sw,
+          shadow: p.shadow, boxColor: p.box, boxOpacity: p.bo
+        });
+        box.querySelectorAll('.preset').forEach(x => x.classList.toggle('active', x === b));
+        syncInputs(); apply();
+        if (!finalText && !interimText) $('#demo').click();
+      };
+      box.appendChild(b);
+    });
   }
   function apply() {
     let fam = S.font;
     if (S.font === '__custom' && S.fontCustom.trim()) {
-      loadGoogleFont(S.fontCustom);
+      if (!PRESET_FONTS.has(S.fontCustom.trim())) { clearTimeout(fontTimer); fontTimer = setTimeout(() => loadGoogleFont(S.fontCustom), 600); }
       fam = `'${S.fontCustom.trim().replace(/'/g, '')}', Arial, sans-serif`;
     } else if (S.font === '__custom') fam = 'Arial';
     root.style.setProperty('--font', fam + ', sans-serif');
@@ -410,7 +476,7 @@
     else if (e.code === 'Space') { e.preventDefault(); running ? stop() : start(); }
   });
 
-  syncInputs(); apply(); render();
+  buildPresets(); syncInputs(); apply(); render();
 })();
 </script>
 </body>
